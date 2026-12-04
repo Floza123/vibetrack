@@ -3,36 +3,37 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const valid=d=>d?.version===2&&Array.isArray(d.profiles)&&d.profiles.length>0&&d.profiles.length<=50&&new Set(d.profiles.map(p=>p.id)).size===d.profiles.length&&d.profiles.every(p=>typeof p.id==='string'&&p.id.length<=100&&typeof p.name==='string'&&p.name.length<=100&&p.weeks&&typeof p.weeks==='object'&&Object.entries(p.weeks).every(([k,w])=>/^\d{4}-W\d{2}$/.test(k)&&w&&Number.isInteger(w.minutes)&&w.minutes>=0&&w.minutes<=10080&&Array.isArray(w.songs)&&w.songs.length<=10&&w.songs.every(s=>typeof s.title==='string'&&s.title.length<=300&&typeof s.artist==='string'&&s.artist.length<=300&&(s.plays===null||Number.isInteger(s.plays)&&s.plays>=0))&&Array.isArray(w.artists)&&w.artists.length<=10&&w.artists.every(a=>typeof a==='string'&&a.length<=300)&&typeof w.notes==='string'&&w.notes.length<=3000&&typeof w.final==='boolean'));
 
-export default {async fetch(req,env){
- const url=new URL(req.url); if(!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
- try{
- if(url.pathname==='/api/health'&&req.method==='GET'){await env.DB.prepare('SELECT revision FROM weekly_workspaces LIMIT 1').all();return json({ok:true});}
- // Only same-origin browser clients; no CORS. Bearer code is the workspace credential.
- if(req.method!=='GET'&&req.headers.get('Origin')!==url.origin)return json({error:'Ungültiger Ursprung'},403);
- if(url.pathname==='/api/create'&&req.method==='POST'){
- const key=token(),h=await hash(key); await env.DB.prepare('INSERT INTO weekly_workspaces(token_hash) VALUES (?)').bind(h).run();return json({key,revision:0},201);
- }
- if(url.pathname!=='/api/workspace')return json({error:'Nicht gefunden'},404);
- const key=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');if(!/^[a-f0-9]{64}$/.test(key))return json({error:'Ungültiger Zugangscode'},401);
- const h=await hash(key);const w=await env.DB.prepare('SELECT revision FROM weekly_workspaces WHERE token_hash=?').bind(h).first();if(!w)return json({error:'Cloud-Gruppe nicht gefunden'},404);
- if(req.method==='GET'){
- // A D1 batch provides a consistent snapshot of revision and content.
- const [meta,parts]=await env.DB.batch([env.DB.prepare('SELECT revision FROM weekly_workspaces WHERE token_hash=?').bind(h),env.DB.prepare('SELECT content FROM weekly_workspace_chunks WHERE token_hash=? ORDER BY part').bind(h)]);
- if(!meta.results.length)return json({error:'Nicht gefunden'},404);
- return json({revision:meta.results[0].revision,data:parts.results.length?JSON.parse(parts.results.map(p=>p.content).join('')):null});
- }
- if(req.method==='PUT'){
- const raw=await req.text(); if(new TextEncoder().encode(raw).length>10000000)return json({error:'Maximal 10 MB je Cloud-Gruppe. Exportiere eine Sicherung.'},413);
- const {revision,data}=JSON.parse(raw);if(!Number.isSafeInteger(revision)||revision<0||!valid(data))return json({error:'Ungültige Daten'},400);
- if(revision!==w.revision)return json({error:'Andere Änderung vorhanden. Lade zuerst die Cloud-Version.'},409);
- const s=JSON.stringify(data);let chunks=[];
- // Avoid splitting UTF-16 surrogate pairs across database values.
- let start=0;while(start<s.length){let end=Math.min(start+200000,s.length);if(end<s.length&&/[\uD800-\uDBFF]/.test(s[end-1]))end--;chunks.push(s.slice(start,end));start=end;}
- const check='EXISTS (SELECT 1 FROM weekly_workspaces WHERE token_hash=? AND revision=?)';
- const stmts=[env.DB.prepare('DELETE FROM weekly_workspace_chunks WHERE token_hash=? AND '+check).bind(h,h,revision),...chunks.map((c,i)=>env.DB.prepare('INSERT INTO weekly_workspace_chunks(token_hash,part,content) SELECT ?,?,? WHERE '+check).bind(h,i,c,h,revision)),env.DB.prepare('UPDATE weekly_workspaces SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND revision=?').bind(h,revision)];
- const results=await env.DB.batch(stmts);if(!results.at(-1).meta.changes)return json({error:'Versionskonflikt. Bitte zuerst laden.'},409);return json({revision:revision+1});
- }
- if(req.method==='DELETE'){await env.DB.batch([env.DB.prepare('DELETE FROM weekly_workspace_chunks WHERE token_hash=?').bind(h),env.DB.prepare('DELETE FROM weekly_workspaces WHERE token_hash=?').bind(h)]);return json({ok:true});}
- return json({error:'Methode nicht erlaubt'},405);
- }catch(e){return json({error:'Serverfehler. Prüfe D1-Bindung und schema.sql.'},500);}
-}};
+const enc=new TextEncoder();
+const passwordHash=async(p,s)=>{const k=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);return Array.from(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(s),iterations:100000},k,256)),x=>x.toString(16).padStart(2,'0')).join('')};
+const goodPassword=p=>typeof p==='string'&&p.length<=128&&(/^[0-9]{8,}$/.test(p)||p.length>=10&&!/^\d+$/.test(p));
+const goodName=n=>typeof n==='string'&&n.trim().length>0&&n.trim().length<=40;
+const norm=n=>n.trim().normalize('NFKC').toLowerCase();
+const weekOK=k=>typeof k==='string'&&/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(k);
+const profileOK=p=>valid({version:2,profiles:[p]})&&Object.keys(p.weeks).length<=600&&Object.keys(p.weeks).every(weekOK);
+const cookie=(key,max=2592000)=>`vt_session=${key}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${max}`;
+const responseSession=(data,key)=>Response.json(data,{headers:{'Set-Cookie':cookie(key),'Cache-Control':'no-store'}});
+async function session(db,id){let key=token();await db.prepare('INSERT INTO vt_sessions(hash,member_id,expires) VALUES (?,?,?)').bind(await hash(key),id,Date.now()+2592000000).run();return key}
+export default {async fetch(req,env){const u=new URL(req.url),path=u.pathname,db=env.DB;if(!path.startsWith('/api/'))return env.ASSETS.fetch(req);try{
+if(req.method!=='GET'&&req.headers.get('Origin')!==u.origin)return json({error:'Ungültiger Ursprung'},403);
+const q=(sql,...args)=>db.prepare(sql).bind(...args);
+const read=async()=>{let raw=await req.text();if(enc.encode(raw).length>950000)throw Error('Zu große Anfrage');return JSON.parse(raw)};
+if(path==='/api/health') {await q('SELECT id FROM vt_groups LIMIT 1').all();return json({ok:true,version:3})}
+if(path==='/api/v3/create'||path==='/api/v3/join'||path==='/api/v3/login'){
+ if(req.method!=='POST')return json({error:'Methode nicht erlaubt'},405);let b=await read();if(!goodName(b.name)||!goodPassword(b.password))return json({error:'Name und PIN (mindestens 8 Ziffern) oder Passwort (mindestens 10 Zeichen) erforderlich'},400);
+ let group,id=token(),invite,salt=token(),admin=0;
+ if(path==='/api/v3/create'){group=token();invite=token();admin=1;let ph=await passwordHash(b.password,salt);await db.batch([q('INSERT INTO vt_groups(id,invite) VALUES (?,?)',group,invite),q('INSERT INTO vt_members(id,group_id,name,name_key,salt,password,admin) VALUES (?,?,?,?,?,?,1)',id,group,b.name.trim(),norm(b.name),salt,ph)]);}
+ else {if(typeof b.invite!=='string'||!/^[a-f0-9]{64}$/.test(b.invite))return json({error:'Ungültiger Einladungscode'},400);let g=await q('SELECT id FROM vt_groups WHERE invite=?',b.invite).first();if(!g)return json({error:'Gruppe nicht gefunden'},404);group=g.id;let m=await q('SELECT * FROM vt_members WHERE group_id=? AND name_key=?',group,norm(b.name)).first();
+ if(path==='/api/v3/join'){if(m)return json({error:'Profilname bereits vergeben. Bitte anmelden.'},409);let count=await q('SELECT COUNT(*) AS n FROM vt_members WHERE group_id=?',group).first();if(count.n>=50)return json({error:'Gruppe voll'},409);let ph=await passwordHash(b.password,salt);await q('INSERT INTO vt_members(id,group_id,name,name_key,salt,password,admin) VALUES (?,?,?,?,?,?,0)',id,group,b.name.trim(),norm(b.name),salt,ph).run();}
+ else {if(!m)return json({error:'Anmeldung fehlgeschlagen'},401);let now=Date.now();let hit=await q('UPDATE vt_members SET attempts=CASE WHEN lock_until<=? THEN 1 ELSE attempts+1 END,lock_until=CASE WHEN lock_until<=? THEN ? ELSE lock_until END WHERE id=? AND (lock_until<=? OR attempts<5)',now,now,now+900000,m.id,now).run();if(!hit.meta.changes)return json({error:'Zu viele Versuche. Bitte nach 15 Minuten erneut versuchen.'},429);if(await passwordHash(b.password,m.salt)!==m.password)return json({error:'Anmeldung fehlgeschlagen'},401);let reset=await q('UPDATE vt_members SET attempts=0,lock_until=0 WHERE id=? AND password=?',m.id,m.password).run();if(!reset.meta.changes)return json({error:'Zugang geändert. Erneut anmelden.'},409);id=m.id;admin=m.admin;}
+ }return responseSession({ok:true,id,admin:!!admin},await session(db,id));
+}
+if(path==='/api/legacy-export'&&req.method==='GET'){let code=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');if(!/^[a-f0-9]{64}$/.test(code))return json({error:'Ungültiger alter Code'},401);let h=await hash(code),g=await q('SELECT revision FROM weekly_workspaces WHERE token_hash=?',h).first();if(!g)return json({error:'Alte Gruppe nicht gefunden'},404);let parts=await q('SELECT content FROM weekly_workspace_chunks WHERE token_hash=? ORDER BY part',h).all();return json({data:parts.results.length?JSON.parse(parts.results.map(p=>p.content).join('')):null});}
+const key=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)vt_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!key)return json({error:'Bitte anmelden'},401);const sh=await hash(key);let m=await q('SELECT m.* FROM vt_sessions s JOIN vt_members m ON m.id=s.member_id WHERE s.hash=? AND s.expires>?',sh,Date.now()).first();if(!m)return json({error:'Bitte erneut anmelden'},401);
+if(path==='/api/v3/logout'&&req.method==='POST'){await q('DELETE FROM vt_sessions WHERE hash=?',sh).run();return Response.json({ok:true},{headers:{'Set-Cookie':cookie('',0),'Cache-Control':'no-store'}})}
+if(path==='/api/v3/state'&&req.method==='GET'){let [members,weeks,g]=await db.batch([q('SELECT id,name,revision,admin FROM vt_members WHERE group_id=? ORDER BY name',m.group_id),q('SELECT w.member_id,w.week,w.content FROM vt_weeks w JOIN vt_members m ON m.id=w.member_id WHERE m.group_id=?',m.group_id),q('SELECT invite FROM vt_groups WHERE id=?',m.group_id)]);let profiles=members.results.map(p=>({id:p.id,name:p.name,weeks:{},revision:p.revision,admin:!!p.admin}));let map=new Map(profiles.map(p=>[p.id,p]));for(let w of weeks.results)map.get(w.member_id).weeks[w.week]=JSON.parse(w.content);return json({me:m.id,admin:!!m.admin,invite:g.results[0].invite,profiles});}
+if(path==='/api/v3/profile'&&req.method==='PUT'){let b=await read(),p=b.profile;if(!p||p.id!==m.id||!goodName(p.name)||!profileOK(p)||!Number.isSafeInteger(b.revision))return json({error:'Nur gültige eigene Profildaten erlaubt'},403);if(b.revision!==m.revision)return json({error:'Versionskonflikt. Entwurf sichern und neu laden.'},409);let existing=await q('SELECT week,content FROM vt_weeks WHERE member_id=?',m.id).all(),old=new Map(existing.results.map(w=>[w.week,w.content]));let changes=Object.entries(p.weeks).filter(([k,w])=>old.get(k)!==JSON.stringify(w));let deletes=[...old.keys()].filter(k=>!Object.hasOwn(p.weeks,k));if(changes.length+deletes.length>90)return json({error:'Maximal 90 geänderte Wochen pro Speichervorgang'},400);let cond='EXISTS (SELECT 1 FROM vt_members WHERE id=? AND revision=?)';let stmts=[...deletes.map(k=>q('DELETE FROM vt_weeks WHERE member_id=? AND week=? AND '+cond,m.id,k,m.id,b.revision)),...changes.map(([k,w])=>q('INSERT INTO vt_weeks(member_id,week,content) SELECT ?,?,? WHERE '+cond+' ON CONFLICT(member_id,week) DO UPDATE SET content=excluded.content',m.id,k,JSON.stringify(w),m.id,b.revision)),q('UPDATE vt_members SET name=?,name_key=?,revision=revision+1 WHERE id=? AND revision=?',p.name.trim(),norm(p.name),m.id,b.revision)];let r=await db.batch(stmts);if(!r.at(-1).meta.changes)return json({error:'Versionskonflikt'},409);return json({revision:b.revision+1});}
+if(path==='/api/v3/password'&&req.method==='POST'){let b=await read();if(!goodPassword(b.password)||typeof b.old!=='string'||b.old.length>128||await passwordHash(b.old,m.salt)!==m.password)return json({error:'Passwort oder neue PIN ungültig'},400);let salt=token(),ph=await passwordHash(b.password,salt);await db.batch([q('UPDATE vt_members SET salt=?,password=?,attempts=0,lock_until=0 WHERE id=?',salt,ph,m.id),q('DELETE FROM vt_sessions WHERE member_id=? AND hash<>?',m.id,sh)]);return json({ok:true})}
+if(path==='/api/v3/admin/reset'&&req.method==='POST'){if(!m.admin)return json({error:'Keine Berechtigung'},403);let b=await read(),target=await q('SELECT id FROM vt_members WHERE id=? AND group_id=? AND admin=0',String(b.id),m.group_id).first();if(!target)return json({error:'Profil nicht gefunden'},404);let p=token().slice(0,20),salt=token(),ph=await passwordHash(p,salt);await db.batch([q('UPDATE vt_members SET salt=?,password=?,attempts=0,lock_until=0 WHERE id=?',salt,ph,target.id),q('DELETE FROM vt_sessions WHERE member_id=?',target.id)]);return json({password:p})}
+if(path==='/api/v3/admin/remove'&&req.method==='POST'){if(!m.admin)return json({error:'Keine Berechtigung'},403);let b=await read();let target=await q('SELECT id FROM vt_members WHERE id=? AND group_id=? AND admin=0',String(b.id),m.group_id).first();if(!target)return json({error:'Profil nicht gefunden'},404);await q('DELETE FROM vt_members WHERE id=?',target.id).run();return json({ok:true})}
+return json({error:'Nicht gefunden. Alte Gruppenzugänge sind deaktiviert.'},404);
+}catch(e){console.error(String(e));return json({error:'Serverfehler oder Name bereits vergeben. Prüfe schema-v3.sql und DB-Bindung.'},500)}}};
