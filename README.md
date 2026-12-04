@@ -17,5 +17,5 @@
 - Begrenzungen: bis zu 50 Teilnehmer pro Gruppe, bis zu 600 Wochen je Profil, maximal 90 geänderte Wochen pro Speicheranfrage und ca. 950 KB Anfragegröße. Bei umfangreichem Altimport in kleineren Sicherungsdateien arbeiten. Cloudflare-Limits gelten.
 
 ## Prüfung
-JS-Syntax, SQLite-Schema und simulierte Worker-API lokal getestet: Gruppenerstellung, Beitritt, eigene Wochen speichern, fremde Schreibzugriffe ablehnen, Versionskonflikte, gemeinsame Lesezugriffe, Administratorrechte, Passwort-Reset und erneute Anmeldung. Kein Live-Deployment auf deinem Cloudflare-Konto, kein iPad-End-to-End-Test.
-VibeTrack 2.0 – Update
+JS-Syntax, SQLite-Schema und simulierte Worker-API lokal getestet: Gruppenerstellung, Beitritt, eigene Wochen speichern, fremde Schreibzugriffe ablehnen, Versionskonflikte, gemeinsame Lesezugriffe, Administratorrechte, Passwort-Reset und erneute Anmeldung. Kein Live-Deployment auf deinem Cloudflare-Konto, kein iPad-End-to-End-Test
+Update 2.0
