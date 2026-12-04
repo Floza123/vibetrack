@@ -18,3 +18,4 @@
 
 ## Prüfung
 JS-Syntax, SQLite-Schema und simulierte Worker-API lokal getestet: Gruppenerstellung, Beitritt, eigene Wochen speichern, fremde Schreibzugriffe ablehnen, Versionskonflikte, gemeinsame Lesezugriffe, Administratorrechte, Passwort-Reset und erneute Anmeldung. Kein Live-Deployment auf deinem Cloudflare-Konto, kein iPad-End-to-End-Test.
+VibeTrack 2.0 – Update
