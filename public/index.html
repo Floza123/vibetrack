@@ -17,7 +17,7 @@ async function recognize(){
  status.textContent=`Screenshot ${j+1}/${images.length}`;
  let im=await new Promise((ok,no)=>{let i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=x.url});
  let landscape=im.width/im.height>1.15;
- async function scan(x0,y0,x1,y1,psm='11',digits=false){let c=document.createElement('canvas'),sw=Math.round((x1-x0)*im.width),sh=Math.round((y1-y0)*im.height),scale=Math.min(3,Math.max(1,1800/im.width));c.width=Math.round(sw*scale);c.height=Math.round(sh*scale);let g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,Math.round(x0*im.width),Math.round(y0*im.height),sw,sh,0,0,c.width,c.height);let d=g.getImageData(0,0,c.width,c.height);for(let k=0;k<d.data.length;k+=4){let v=.299*d.data[k]+.587*d.data[k+1]+.114*d.data[k+2];let z=v>105?0:255;d.data[k]=d.data[k+1]=d.data[k+2]=z}g.putImageData(d,0,0);await w.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:digits?'0123456789':''});let r=await w.recognize(c);return {text:r.data.text,lines:(r.data.lines||[]).map(l=>({text:l.text.trim(),y:y0+(l.bbox.y0+l.bbox.y1)/2/c.height*(y1-y0),conf:l.confidence})).filter(l=>l.text)}}
+ async function scan(x0,y0,x1,y1,psm='11',digits=false){let c=document.createElement('canvas'),sw=Math.round((x1-x0)*im.width),sh=Math.round((y1-y0)*im.height),scale=Math.min(3,Math.max(1,1800/im.width));c.width=Math.round(sw*scale);c.height=Math.round(sh*scale);let g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,Math.round(x0*im.width),Math.round(y0*im.height),sw,sh,0,0,c.width,c.height);let d=g.getImageData(0,0,c.width,c.height);for(let k=0;k<d.data.length;k+=4){let v=.299*d.data[k]+.587*d.data[k+1]+.114*d.data[k+2];let z=v>65?0:255;d.data[k]=d.data[k+1]=d.data[k+2]=z}g.putImageData(d,0,0);await w.setParameters({tessedit_pageseg_mode:psm,tessedit_char_whitelist:digits?'0123456789':''});let r=await w.recognize(c);return {text:r.data.text,lines:(r.data.lines||[]).map(l=>({text:l.text.trim(),y:y0+(l.bbox.y0+l.bbox.y1)/2/c.height*(y1-y0),conf:l.confidence})).filter(l=>l.text)}}
  let kind=$('shotType').value;
  if(kind==='auto'){let h=await scan(.05,.04,.95,.128,'6');kind=/Top.?Songs/i.test(h.text)?'songs':/Top.?K.nstler/i.test(h.text)?'artists':/Streamingstatistik/i.test(h.text)?'minutes':null}
  if(!kind){skipped++;continue}
@@ -25,22 +25,37 @@ async function recognize(){
  let y0=landscape?.126:.12,y1=landscape?.86:.84;
  // iPad: rank at x=.127, artwork x=.145–.22, text starts x=.229.
  let ranks=await scan(landscape?.112:.015,y0,landscape?.142:.11,y1,'11',true);
- let content=await scan(landscape?.226:.25,y0,landscape?.85:.96,y1,'11');
- let rr=ranks.lines.filter(l=>/^(10|[1-9])$/.test(l.text)&&l.conf>=45).map(l=>({...l,rank:Number(l.text)})).sort((a,b)=>a.y-b.y);
- let lines=content.lines.filter(l=>l.conf>=40&&!noiseLine(l.text)).sort((a,b)=>a.y-b.y);
- for(let [i,r] of rr.entries()){
- // A rank is vertically centered alongside artwork; the title is above it.
- let gap=Math.min(.18,Math.max(.055,rr[i+1]?rr[i+1].y-r.y:rr[i-1]?r.y-rr[i-1].y:.13));
- let lo=r.y-gap*.62,hi=r.y+gap*.40;
- let b=lines.filter(l=>l.y>=lo&&l.y<hi);
+ let content=await scan(landscape?.226:.25,y0,landscape?.78:.96,y1,'6');
+ let rr=ranks.lines.filter(l=>/^(10|[1-9])$/.test(l.text)).map(l=>({...l,rank:Number(l.text)})).sort((a,b)=>a.y-b.y);
+ let lines=content.lines.filter(l=>!noiseLine(l.text)).sort((a,b)=>a.y-b.y);
+ // Songs: use the play-count line as the end of each text block, not the rank OCR as a prerequisite.
+ let candidates=[];
  if(kind==='songs'){
- let pi=b.findIndex(l=>/^\d[\d.,]*\s*(?:Wiedergaben?|plays?)$/i.test(l.text));
- if(pi!==2||b[0].conf<55||b[1].conf<50){skipped++;continue}
- let plays=Number(b[pi].text.match(/^\d[\d.,]*/)[0].replace(/\D/g,''));
- result.songs.push({rank:r.rank,title:b[0].text,artist:b[1].text,plays});
- }else if(kind==='artists'){let names=b.filter(l=>!/^\d+$/.test(l.text));if(names.length!==1||names[0].conf<55){skipped++;continue}result.artists.push({rank:r.rank,name:names[0].text})}
+ let prev=-1;
+ for(let [i,l] of lines.entries()){
+ let m=l.text.match(/^\s*(\d[\d., ]*)\s*(?:Wiedergaben?|plays?)\b/i);
+ if(!m)continue;
+ let b=lines.slice(prev+1,i).filter(v=>l.y-v.y<.11&&!/^\d+$/.test(v.text));prev=i;
+ if(b.length<2){skipped++;continue}
+ let title=b[b.length-2],artist=b[b.length-1];
+ candidates.push({y:(title.y+l.y)/2,title:title.text,artist:artist.text,plays:Number(m[1].replace(/\D/g,''))});
  }
- if(!rr.length)skipped++;
+ }else{
+ // Each artist row starts with a name; rank OCR can anchor the row.
+ for(let l of lines){if(/^\d+$/.test(l.text))continue;candidates.push({y:l.y,name:l.text})}
+ }
+ // Infer a continuous rank sequence from the closest rank anchors. If none are reliable,
+ // ask the user which placement starts this screenshot instead of silently assigning ranks.
+ if(!candidates.length){skipped++;continue}
+ let offsets=new Map;
+ for(let r of rr){let best=-1,dist=Infinity;for(let i=0;i<candidates.length;i++){let d=Math.abs(candidates[i].y-r.y);if(d<dist){dist=d;best=i}}if(dist<(kind==='songs'?.055:.075)){let start=r.rank-best;if(start>=1&&start+candidates.length-1<=10)offsets.set(start,(offsets.get(start)||0)+1)}}
+ let votes=[...offsets].sort((a,b)=>b[1]-a[1]);
+ let suggested=votes[0]?.[0]??1;
+ let answer=prompt(`Screenshot ${j+1}: ${candidates.length} ${kind==='songs'?'Songs':'Künstler'} erkannt. Welchen Rang hat der erste erkannte Eintrag?\n${candidates.map((v,i)=>`${i+1}. ${v.title||v.name}${v.artist?' — '+v.artist:''}`).join('\n')}\nBei Lücken bitte Vorschau-Ränge anschließend korrigieren.`,String(suggested));
+ if(answer===null){skipped+=candidates.length;continue}
+ let start=Number(answer);if(!Number.isInteger(start)||start<1||start>10){skipped+=candidates.length;continue}
+ for(let [i,v] of candidates.entries()){let rank=start+i;if(rank>10){skipped++;continue}if(kind==='songs')result.songs.push({rank,title:v.title,artist:v.artist,plays:v.plays});else result.artists.push({rank,name:v.name})}
+
  }
  // Conflicting ranks from overlapping screenshots require manual review.
  function unique(a){let map=new Map,conflicts=new Set;for(let v of a){if(map.has(v.rank)&&JSON.stringify(map.get(v.rank))!==JSON.stringify(v))conflicts.add(v.rank);else map.set(v.rank,v)}skipped+=conflicts.size;return [...map.values()].filter(v=>!conflicts.has(v.rank)).sort((a,b)=>a.rank-b.rank)}
