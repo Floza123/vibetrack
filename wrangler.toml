@@ -1,0 +1,11 @@
+name = "soundtrack"
+main = "worker.js"
+compatibility_date = "2026-12-04"
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+[[d1_databases]]
+binding = "DB"
+database_name = "soundtrack-db"
+database_id = "12ffa825-aad5-4b9d-9aee-5be2b2cb9fa9"
