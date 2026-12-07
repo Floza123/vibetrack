@@ -1,0 +1,16 @@
+VibeTrack – Cloud-Update (Schema v4)
+
+WICHTIG: Vorher auf dem Gerät mit vorhandenen Daten unter Profile die Wochen exportieren und unter Wrapped das Jahresarchiv exportieren, sofern vorhanden. Keine Browserdaten löschen. Nicht neu registrieren.
+
+1. Cloudflare öffnen → Storage & databases → D1 → soundtrack-db → Console.
+   Den gesamten Inhalt von schema-v4.sql ausführen. Die zwei CREATE TABLE IF NOT EXISTS Befehle legen ausschließlich neue Tabellen an. Keine bestehenden Tabellen löschen.
+2. In GitHub im bestehenden Repository vibetrack die Datei worker.js im Hauptordner ersetzen; public/index.html und public/cloud.js im public-Ordner ersetzen. schema-v4.sql optional zur Dokumentation im Hauptordner ablegen. Die übrigen Dateien und wrangler.toml unverändert lassen. Wenn möglich alle drei Dateien in einem Commit aktualisieren.
+3. Nach erfolgreichem Cloudflare-Deployment https://vibetrack.flozarfl.workers.dev/api/health öffnen. Erwartet: {"ok":true,"version":4}.
+4. Auf dem bisherigen Gerät die Website neu laden, mit demselben Konto anmelden. Vorhandene lokale Zusatzdaten unter der exakten Konto-ID werden automatisch in noch nicht vorhandene Cloud-Bereiche übernommen. Bestehende Cloud-Bereiche werden nicht automatisch überschrieben. Oben auf „Profildaten in Cloud“ achten. Unter Profile → Cloud-Profildaten bei Bedarf Synchronisieren wählen. Für ältere lokale Jahresdaten gibt es dort „Altes lokales Wrapped ergänzen“; bereits gespeicherte Jahre bleiben erhalten.
+5. Mit demselben Konto auf einem anderen Gerät anmelden und Wrapped, Cover und Einstellungen prüfen. Erst nach dieser Kontrolle alte lokale Sicherungen entfernen (nicht erforderlich).
+
+Neue Daten: Jahresarchive, Cover, Profilbilder, Farbe, Namensvarianten, bis zu sieben Sicherungen und eigene importierte Vergleichsarchive. Statistiken und Bilder sind wie Wochenstatistiken für Mitglieder derselben Gruppe lesbar; Sicherungen und importierte Vergleichsarchive bleiben privat. Schreibrechte nur für eigenes Konto. Keine externen Spotify-Zugangsdaten erforderlich.
+
+Bei Fehlern: Status prüfen, Profile → Synchronisieren. Bei Versionskonflikt wird nichts ungefragt überschrieben; lokale Änderung exportieren und anschließend bewusst zwischen Cloud und eigener Änderung wählen. Vor dem Schließen auf Bestätigung achten; IndexedDB hält ausstehende Änderungen lokal, soweit verfügbar. Pro Zusatzdatenbereich gilt ein Limit von 1,6 Mio. JSON-Zeichen (z.B. Cover-Sammlung); bei Überschreitung erscheint eine Fehlermeldung. Alte lokale Daten werden nicht gelöscht. Daten, die bereits aus dem Browser gelöscht wurden, lassen sich nur aus vorhandenen Exporten oder Screenshots wiederherstellen.
+
+Grundlage: letzte hier vorhandene index.html und Worker/cloud.js aus VibeTrack_2.zip. JavaScript-Syntax, additive SQLite-Migration und SQL-Versionskonflikt lokal geprüft; kein Zugriff auf das Live-Deployment, kein vollständiger Browser-/Gerätetest. Vor dem Ersetzen ggf. eigene neuere Backend-Änderungen sichern.
